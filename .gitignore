@@ -20,6 +20,7 @@ graphify-out/
 skills/
 docs/superpowers/
 .vscode/
+.kilo
 openspec/
 uv.lock
 # Local benchmark scripts — never commit
