@@ -55,6 +55,7 @@ graphify export callflow-html
 | Python | 3.10+ | `python --version` | [python.org](https://www.python.org/downloads/) |
 | uv *(recommended)* | any | `uv --version` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
 | pipx *(alternative)* | any | `pipx --version` | `pip install pipx` |
+| Nix *(alternative)* | 2.4+ (flakes enabled) | `nix --version` | [nixos.org](https://nixos.org/download/) |
 
 **macOS quick install (Homebrew):**
 ```bash
@@ -89,6 +90,31 @@ uv tool install graphifyy
 pipx install graphifyy
 pip install graphifyy
 ```
+
+**Nix (flake):**
+
+Run directly without installing:
+```bash
+nix run github:safishamsi/graphify
+```
+
+To expose `graphify` as a package inside another flake, add it as an input and reference its default package:
+```nix
+{
+  inputs = {
+    graphify.url = "github:safishamsi/graphify";
+  };
+
+  outputs = { nixpkgs, graphify, ... }: {
+    # Example: add graphify to a NixOS system or devShell
+    environment.systemPackages = [
+      graphify.packages.${system}.default
+    ];
+  };
+}
+```
+
+---
 
 **Step 2 — register the skill with your AI assistant:**
 
