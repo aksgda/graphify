@@ -1,11 +1,20 @@
 """Tests for analyze.py."""
+
 import json
 import networkx as nx
 import pytest
 from pathlib import Path
 from graphify.build import build_from_json
 from graphify.cluster import cluster
-from graphify.analyze import god_nodes, surprising_connections, _is_concept_node, graph_diff, _surprise_score, _file_category, _is_json_key_node
+from graphify.analyze import (
+    god_nodes,
+    surprising_connections,
+    _is_concept_node,
+    graph_diff,
+    _surprise_score,
+    _file_category,
+    _is_json_key_node,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -51,8 +60,14 @@ def test_surprising_connections_excludes_concept_nodes():
     G = make_graph()
     # Add a concept node with empty source_file
     G.add_node("concept_x", label="Abstract Concept", file_type="document", source_file="")
-    G.add_edge("n_transformer", "concept_x", relation="relates_to",
-               confidence="INFERRED", source_file="", weight=0.5)
+    G.add_edge(
+        "n_transformer",
+        "concept_x",
+        relation="relates_to",
+        confidence="INFERRED",
+        source_file="",
+        weight=0.5,
+    )
     communities = cluster(G)
     surprises = surprising_connections(G, communities)
     labels = [s["source"] for s in surprises] + [s["target"] for s in surprises]
@@ -64,21 +79,49 @@ def test_surprising_connections_single_file_uses_community_bridges():
     G = nx.Graph()
     # Build a graph with 2 clear communities + 1 bridge edge
     for i in range(5):
-        G.add_node(f"a{i}", label=f"A{i}", file_type="code", source_file="single.py",
-                   source_location=f"L{i}")
+        G.add_node(
+            f"a{i}",
+            label=f"A{i}",
+            file_type="code",
+            source_file="single.py",
+            source_location=f"L{i}",
+        )
     for i in range(5):
-        G.add_node(f"b{i}", label=f"B{i}", file_type="code", source_file="single.py",
-                   source_location=f"L{i+10}")
+        G.add_node(
+            f"b{i}",
+            label=f"B{i}",
+            file_type="code",
+            source_file="single.py",
+            source_location=f"L{i + 10}",
+        )
     # Dense intra-community edges
     for i in range(4):
-        G.add_edge(f"a{i}", f"a{i+1}", relation="calls", confidence="EXTRACTED",
-                   source_file="single.py", weight=1.0)
+        G.add_edge(
+            f"a{i}",
+            f"a{i + 1}",
+            relation="calls",
+            confidence="EXTRACTED",
+            source_file="single.py",
+            weight=1.0,
+        )
     for i in range(4):
-        G.add_edge(f"b{i}", f"b{i+1}", relation="calls", confidence="EXTRACTED",
-                   source_file="single.py", weight=1.0)
+        G.add_edge(
+            f"b{i}",
+            f"b{i + 1}",
+            relation="calls",
+            confidence="EXTRACTED",
+            source_file="single.py",
+            weight=1.0,
+        )
     # One cross-community bridge
-    G.add_edge("a4", "b0", relation="references", confidence="INFERRED",
-               source_file="single.py", weight=0.5)
+    G.add_edge(
+        "a4",
+        "b0",
+        relation="references",
+        confidence="INFERRED",
+        source_file="single.py",
+        weight=0.5,
+    )
 
     communities = cluster(G)
     surprises = surprising_connections(G, communities)
@@ -96,12 +139,19 @@ def test_surprising_connections_ambiguous_scores_higher_than_extracted():
         ("d", "Delta", "repo2/eval.py"),
     ]:
         G.add_node(nid, label=label, source_file=src, file_type="code")
-    G.add_edge("a", "b", relation="calls", confidence="AMBIGUOUS", weight=1.0, source_file="repo1/model.py")
-    G.add_edge("c", "d", relation="calls", confidence="EXTRACTED", weight=1.0, source_file="repo1/data.py")
-    communities = {0: ["a", "c"], 1: ["b", "d"]}
+    G.add_edge(
+        "a", "b", relation="calls", confidence="AMBIGUOUS", weight=1.0, source_file="repo1/model.py"
+    )
+    G.add_edge(
+        "c", "d", relation="calls", confidence="EXTRACTED", weight=1.0, source_file="repo1/data.py"
+    )
     nc = {"a": 0, "c": 0, "b": 1, "d": 1}
-    score_amb, _ = _surprise_score(G, "a", "b", G.edges["a", "b"], nc, "repo1/model.py", "repo2/train.py")
-    score_ext, _ = _surprise_score(G, "c", "d", G.edges["c", "d"], nc, "repo1/data.py", "repo2/eval.py")
+    score_amb, _ = _surprise_score(
+        G, "a", "b", G.edges["a", "b"], nc, "repo1/model.py", "repo2/train.py"
+    )
+    score_ext, _ = _surprise_score(
+        G, "c", "d", G.edges["c", "d"], nc, "repo1/data.py", "repo2/eval.py"
+    )
     assert score_amb > score_ext
 
 
@@ -136,11 +186,24 @@ def test_surprising_connections_cross_type_scores_higher():
         ("d", "Dataset", "code/data.py"),
     ]:
         G.add_node(nid, label=label, source_file=src, file_type="code")
-    G.add_edge("a", "b", relation="references", confidence="EXTRACTED", weight=1.0, source_file="code/model.py")
-    G.add_edge("c", "d", relation="calls", confidence="EXTRACTED", weight=1.0, source_file="code/train.py")
+    G.add_edge(
+        "a",
+        "b",
+        relation="references",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="code/model.py",
+    )
+    G.add_edge(
+        "c", "d", relation="calls", confidence="EXTRACTED", weight=1.0, source_file="code/train.py"
+    )
     nc = {"a": 0, "b": 1, "c": 0, "d": 0}
-    score_cross, reasons_cross = _surprise_score(G, "a", "b", G.edges["a", "b"], nc, "code/model.py", "papers/flash.pdf")
-    score_same, _ = _surprise_score(G, "c", "d", G.edges["c", "d"], nc, "code/train.py", "code/data.py")
+    score_cross, reasons_cross = _surprise_score(
+        G, "a", "b", G.edges["a", "b"], nc, "code/model.py", "papers/flash.pdf"
+    )
+    score_same, _ = _surprise_score(
+        G, "c", "d", G.edges["c", "d"], nc, "code/train.py", "code/data.py"
+    )
     assert score_cross > score_same
     assert any("code" in r and "paper" in r for r in reasons_cross)
 
@@ -158,51 +221,105 @@ def _make_cross_lang_graph():
 def test_cross_language_inferred_calls_suppressed():
     """Cross-language INFERRED calls edge should score lower than same-language EXTRACTED."""
     G = _make_cross_lang_graph()
-    G.add_edge("py_auth", "ts_member", relation="calls", confidence="INFERRED",
-               weight=0.8, source_file="backend/auth.py")
-    G.add_edge("py_a", "py_b", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="backend/service.py")
+    G.add_edge(
+        "py_auth",
+        "ts_member",
+        relation="calls",
+        confidence="INFERRED",
+        weight=0.8,
+        source_file="backend/auth.py",
+    )
+    G.add_edge(
+        "py_a",
+        "py_b",
+        relation="calls",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="backend/service.py",
+    )
     nc = {"py_auth": 0, "ts_member": 1, "py_a": 0, "py_b": 0}
-    score_cross, _ = _surprise_score(G, "py_auth", "ts_member",
-                                      G.edges["py_auth", "ts_member"], nc,
-                                      "backend/auth.py", "frontend/types.ts")
-    score_same, _ = _surprise_score(G, "py_a", "py_b",
-                                     G.edges["py_a", "py_b"], nc,
-                                     "backend/service.py", "backend/utils.py")
+    score_cross, _ = _surprise_score(
+        G,
+        "py_auth",
+        "ts_member",
+        G.edges["py_auth", "ts_member"],
+        nc,
+        "backend/auth.py",
+        "frontend/types.ts",
+    )
+    score_same, _ = _surprise_score(
+        G, "py_a", "py_b", G.edges["py_a", "py_b"], nc, "backend/service.py", "backend/utils.py"
+    )
     assert score_cross <= score_same
 
 
 def test_cross_language_inferred_uses_suppressed():
     """Cross-language INFERRED uses edge (the exact rsl-siege-manager false positive) should be suppressed."""
     G = _make_cross_lang_graph()
-    G.add_edge("py_auth", "ts_member", relation="uses", confidence="INFERRED",
-               weight=0.8, source_file="backend/auth.py")
-    G.add_edge("py_a", "py_b", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="backend/service.py")
+    G.add_edge(
+        "py_auth",
+        "ts_member",
+        relation="uses",
+        confidence="INFERRED",
+        weight=0.8,
+        source_file="backend/auth.py",
+    )
+    G.add_edge(
+        "py_a",
+        "py_b",
+        relation="calls",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="backend/service.py",
+    )
     nc = {"py_auth": 0, "ts_member": 1, "py_a": 0, "py_b": 0}
-    score_cross, _ = _surprise_score(G, "py_auth", "ts_member",
-                                      G.edges["py_auth", "ts_member"], nc,
-                                      "backend/auth.py", "frontend/types.ts")
-    score_same, _ = _surprise_score(G, "py_a", "py_b",
-                                     G.edges["py_a", "py_b"], nc,
-                                     "backend/service.py", "backend/utils.py")
+    score_cross, _ = _surprise_score(
+        G,
+        "py_auth",
+        "ts_member",
+        G.edges["py_auth", "ts_member"],
+        nc,
+        "backend/auth.py",
+        "frontend/types.ts",
+    )
+    score_same, _ = _surprise_score(
+        G, "py_a", "py_b", G.edges["py_a", "py_b"], nc, "backend/service.py", "backend/utils.py"
+    )
     assert score_cross <= score_same
 
 
 def test_cross_language_semantically_similar_not_suppressed():
     """`semantically_similar_to` across languages is a genuine insight — must not be suppressed."""
     G = _make_cross_lang_graph()
-    G.add_edge("py_auth", "ts_member", relation="semantically_similar_to",
-               confidence="INFERRED", weight=0.85, source_file="backend/auth.py")
-    G.add_edge("py_a", "py_b", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="backend/service.py")
+    G.add_edge(
+        "py_auth",
+        "ts_member",
+        relation="semantically_similar_to",
+        confidence="INFERRED",
+        weight=0.85,
+        source_file="backend/auth.py",
+    )
+    G.add_edge(
+        "py_a",
+        "py_b",
+        relation="calls",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="backend/service.py",
+    )
     nc = {"py_auth": 0, "ts_member": 1, "py_a": 0, "py_b": 0}
-    score_sem, _ = _surprise_score(G, "py_auth", "ts_member",
-                                    G.edges["py_auth", "ts_member"], nc,
-                                    "backend/auth.py", "frontend/types.ts")
-    score_same, _ = _surprise_score(G, "py_a", "py_b",
-                                     G.edges["py_a", "py_b"], nc,
-                                     "backend/service.py", "backend/utils.py")
+    score_sem, _ = _surprise_score(
+        G,
+        "py_auth",
+        "ts_member",
+        G.edges["py_auth", "ts_member"],
+        nc,
+        "backend/auth.py",
+        "frontend/types.ts",
+    )
+    score_same, _ = _surprise_score(
+        G, "py_a", "py_b", G.edges["py_a", "py_b"], nc, "backend/service.py", "backend/utils.py"
+    )
     assert score_sem > score_same
 
 
@@ -213,27 +330,43 @@ def test_same_language_inferred_calls_not_suppressed():
     G.add_node("py_b", label="ModuleB", source_file="src/b.py", file_type="code")
     G.add_node("py_c", label="ModuleC", source_file="src/c.py", file_type="code")
     G.add_node("py_d", label="ModuleD", source_file="src/d.py", file_type="code")
-    G.add_edge("py_a", "py_b", relation="calls", confidence="INFERRED",
-               weight=0.8, source_file="src/a.py")
-    G.add_edge("py_c", "py_d", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="src/c.py")
+    G.add_edge(
+        "py_a", "py_b", relation="calls", confidence="INFERRED", weight=0.8, source_file="src/a.py"
+    )
+    G.add_edge(
+        "py_c", "py_d", relation="calls", confidence="EXTRACTED", weight=1.0, source_file="src/c.py"
+    )
     nc = {"py_a": 0, "py_b": 1, "py_c": 0, "py_d": 1}
-    score_inf, _ = _surprise_score(G, "py_a", "py_b", G.edges["py_a", "py_b"], nc,
-                                    "src/a.py", "src/b.py")
-    score_ext, _ = _surprise_score(G, "py_c", "py_d", G.edges["py_c", "py_d"], nc,
-                                    "src/c.py", "src/d.py")
+    score_inf, _ = _surprise_score(
+        G, "py_a", "py_b", G.edges["py_a", "py_b"], nc, "src/a.py", "src/b.py"
+    )
+    score_ext, _ = _surprise_score(
+        G, "py_c", "py_d", G.edges["py_c", "py_d"], nc, "src/c.py", "src/d.py"
+    )
     assert score_inf > score_ext
 
 
 def test_cross_language_extracted_calls_not_suppressed():
     """EXTRACTED cross-language edges are real structural facts — must not be penalised."""
     G = _make_cross_lang_graph()
-    G.add_edge("py_auth", "ts_member", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="backend/auth.py")
+    G.add_edge(
+        "py_auth",
+        "ts_member",
+        relation="calls",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="backend/auth.py",
+    )
     nc = {"py_auth": 0, "ts_member": 1}
-    score, _ = _surprise_score(G, "py_auth", "ts_member",
-                                G.edges["py_auth", "ts_member"], nc,
-                                "backend/auth.py", "frontend/types.ts")
+    score, _ = _surprise_score(
+        G,
+        "py_auth",
+        "ts_member",
+        G.edges["py_auth", "ts_member"],
+        nc,
+        "backend/auth.py",
+        "frontend/types.ts",
+    )
     assert score >= 1
 
 
@@ -285,6 +418,7 @@ def test_surprising_connections_have_required_keys():
 
 
 # --- graph_diff tests ---
+
 
 def _make_simple_graph(nodes, edges):
     """Helper: build a small nx.Graph from node/edge specs."""
@@ -348,6 +482,7 @@ def test_graph_diff_empty_diff():
 
 # --- code↔doc INFERRED suppression tests ---
 
+
 def _make_code_doc_graph():
     G = nx.Graph()
     G.add_node("py_fn", label="ProcessData", source_file="src/processor.py", file_type="code")
@@ -360,63 +495,105 @@ def _make_code_doc_graph():
 def test_code_doc_inferred_calls_suppressed():
     """Code→doc INFERRED calls edge should score lower than same-language EXTRACTED."""
     G = _make_code_doc_graph()
-    G.add_edge("py_fn", "md_doc", relation="calls", confidence="INFERRED",
-               weight=0.8, source_file="src/processor.py")
-    G.add_edge("py_a", "py_b", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="src/service.py")
+    G.add_edge(
+        "py_fn",
+        "md_doc",
+        relation="calls",
+        confidence="INFERRED",
+        weight=0.8,
+        source_file="src/processor.py",
+    )
+    G.add_edge(
+        "py_a",
+        "py_b",
+        relation="calls",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="src/service.py",
+    )
     nc = {"py_fn": 0, "md_doc": 1, "py_a": 0, "py_b": 0}
-    score_noise, _ = _surprise_score(G, "py_fn", "md_doc",
-                                     G.edges["py_fn", "md_doc"], nc,
-                                     "src/processor.py", "docs/readme.md")
-    score_real, _ = _surprise_score(G, "py_a", "py_b",
-                                    G.edges["py_a", "py_b"], nc,
-                                    "src/service.py", "src/utils.py")
+    score_noise, _ = _surprise_score(
+        G, "py_fn", "md_doc", G.edges["py_fn", "md_doc"], nc, "src/processor.py", "docs/readme.md"
+    )
+    score_real, _ = _surprise_score(
+        G, "py_a", "py_b", G.edges["py_a", "py_b"], nc, "src/service.py", "src/utils.py"
+    )
     assert score_noise <= score_real
 
 
 def test_code_doc_inferred_uses_suppressed():
     """Code→doc INFERRED uses edge should score lower than same-language EXTRACTED."""
     G = _make_code_doc_graph()
-    G.add_edge("py_fn", "md_doc", relation="uses", confidence="INFERRED",
-               weight=0.8, source_file="src/processor.py")
-    G.add_edge("py_a", "py_b", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="src/service.py")
+    G.add_edge(
+        "py_fn",
+        "md_doc",
+        relation="uses",
+        confidence="INFERRED",
+        weight=0.8,
+        source_file="src/processor.py",
+    )
+    G.add_edge(
+        "py_a",
+        "py_b",
+        relation="calls",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="src/service.py",
+    )
     nc = {"py_fn": 0, "md_doc": 1, "py_a": 0, "py_b": 0}
-    score_noise, _ = _surprise_score(G, "py_fn", "md_doc",
-                                     G.edges["py_fn", "md_doc"], nc,
-                                     "src/processor.py", "docs/readme.md")
-    score_real, _ = _surprise_score(G, "py_a", "py_b",
-                                    G.edges["py_a", "py_b"], nc,
-                                    "src/service.py", "src/utils.py")
+    score_noise, _ = _surprise_score(
+        G, "py_fn", "md_doc", G.edges["py_fn", "md_doc"], nc, "src/processor.py", "docs/readme.md"
+    )
+    score_real, _ = _surprise_score(
+        G, "py_a", "py_b", G.edges["py_a", "py_b"], nc, "src/service.py", "src/utils.py"
+    )
     assert score_noise <= score_real
 
 
 def test_code_doc_extracted_calls_not_suppressed():
     """EXTRACTED code↔doc edges are real facts — must not be penalised."""
     G = _make_code_doc_graph()
-    G.add_edge("py_fn", "md_doc", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="src/processor.py")
+    G.add_edge(
+        "py_fn",
+        "md_doc",
+        relation="calls",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="src/processor.py",
+    )
     nc = {"py_fn": 0, "md_doc": 1}
-    score, _ = _surprise_score(G, "py_fn", "md_doc",
-                               G.edges["py_fn", "md_doc"], nc,
-                               "src/processor.py", "docs/readme.md")
+    score, _ = _surprise_score(
+        G, "py_fn", "md_doc", G.edges["py_fn", "md_doc"], nc, "src/processor.py", "docs/readme.md"
+    )
     assert score >= 1
 
 
 def test_code_doc_inferred_semantically_similar_not_suppressed():
     """`semantically_similar_to` across code↔doc is explicit LLM insight — must not be suppressed."""
     G = _make_code_doc_graph()
-    G.add_edge("py_fn", "md_doc", relation="semantically_similar_to",
-               confidence="INFERRED", weight=0.85, source_file="src/processor.py")
-    G.add_edge("py_a", "py_b", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="src/service.py")
+    G.add_edge(
+        "py_fn",
+        "md_doc",
+        relation="semantically_similar_to",
+        confidence="INFERRED",
+        weight=0.85,
+        source_file="src/processor.py",
+    )
+    G.add_edge(
+        "py_a",
+        "py_b",
+        relation="calls",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="src/service.py",
+    )
     nc = {"py_fn": 0, "md_doc": 1, "py_a": 0, "py_b": 0}
-    score_sem, _ = _surprise_score(G, "py_fn", "md_doc",
-                                   G.edges["py_fn", "md_doc"], nc,
-                                   "src/processor.py", "docs/readme.md")
-    score_same, _ = _surprise_score(G, "py_a", "py_b",
-                                    G.edges["py_a", "py_b"], nc,
-                                    "src/service.py", "src/utils.py")
+    score_sem, _ = _surprise_score(
+        G, "py_fn", "md_doc", G.edges["py_fn", "md_doc"], nc, "src/processor.py", "docs/readme.md"
+    )
+    score_same, _ = _surprise_score(
+        G, "py_a", "py_b", G.edges["py_a", "py_b"], nc, "src/service.py", "src/utils.py"
+    )
     assert score_sem > score_same
 
 
@@ -429,17 +606,24 @@ def test_code_unknown_extension_inferred_calls_suppressed():
     G.add_node("unk", label="Handler", source_file="vendor/unknown.xyz", file_type="document")
     G.add_node("py_a", label="A", source_file="src/a.py", file_type="code")
     G.add_node("py_b", label="B", source_file="src/b.py", file_type="code")
-    G.add_edge("py_fn", "unk", relation="calls", confidence="INFERRED",
-               weight=0.8, source_file="src/handler.py")
-    G.add_edge("py_a", "py_b", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="src/a.py")
+    G.add_edge(
+        "py_fn",
+        "unk",
+        relation="calls",
+        confidence="INFERRED",
+        weight=0.8,
+        source_file="src/handler.py",
+    )
+    G.add_edge(
+        "py_a", "py_b", relation="calls", confidence="EXTRACTED", weight=1.0, source_file="src/a.py"
+    )
     nc = {"py_fn": 0, "unk": 1, "py_a": 0, "py_b": 0}
-    score_unk, _ = _surprise_score(G, "py_fn", "unk",
-                                   G.edges["py_fn", "unk"], nc,
-                                   "src/handler.py", "vendor/unknown.xyz")
-    score_same, _ = _surprise_score(G, "py_a", "py_b",
-                                    G.edges["py_a", "py_b"], nc,
-                                    "src/a.py", "src/b.py")
+    score_unk, _ = _surprise_score(
+        G, "py_fn", "unk", G.edges["py_fn", "unk"], nc, "src/handler.py", "vendor/unknown.xyz"
+    )
+    score_same, _ = _surprise_score(
+        G, "py_a", "py_b", G.edges["py_a", "py_b"], nc, "src/a.py", "src/b.py"
+    )
     assert score_unk <= score_same
 
 
@@ -447,25 +631,48 @@ def test_code_paper_inferred_calls_not_suppressed():
     """Code↔paper INFERRED calls should still surface — it is a meaningful link."""
     G = nx.Graph()
     G.add_node("py_model", label="Transformer", source_file="src/model.py", file_type="code")
-    G.add_node("pdf_paper", label="Attention Is All You Need", source_file="papers/vaswani.pdf",
-               file_type="paper")
+    G.add_node(
+        "pdf_paper",
+        label="Attention Is All You Need",
+        source_file="papers/vaswani.pdf",
+        file_type="paper",
+    )
     G.add_node("py_a", label="ServiceA", source_file="src/service.py", file_type="code")
     G.add_node("py_b", label="ServiceB", source_file="src/utils.py", file_type="code")
-    G.add_edge("py_model", "pdf_paper", relation="calls", confidence="INFERRED",
-               weight=0.8, source_file="src/model.py")
-    G.add_edge("py_a", "py_b", relation="calls", confidence="EXTRACTED",
-               weight=1.0, source_file="src/service.py")
+    G.add_edge(
+        "py_model",
+        "pdf_paper",
+        relation="calls",
+        confidence="INFERRED",
+        weight=0.8,
+        source_file="src/model.py",
+    )
+    G.add_edge(
+        "py_a",
+        "py_b",
+        relation="calls",
+        confidence="EXTRACTED",
+        weight=1.0,
+        source_file="src/service.py",
+    )
     nc = {"py_model": 0, "pdf_paper": 1, "py_a": 0, "py_b": 1}
-    score_cross, _ = _surprise_score(G, "py_model", "pdf_paper",
-                                     G.edges["py_model", "pdf_paper"], nc,
-                                     "src/model.py", "papers/vaswani.pdf")
-    score_same, _ = _surprise_score(G, "py_a", "py_b",
-                                    G.edges["py_a", "py_b"], nc,
-                                    "src/service.py", "src/utils.py")
+    score_cross, _ = _surprise_score(
+        G,
+        "py_model",
+        "pdf_paper",
+        G.edges["py_model", "pdf_paper"],
+        nc,
+        "src/model.py",
+        "papers/vaswani.pdf",
+    )
+    score_same, _ = _surprise_score(
+        G, "py_a", "py_b", G.edges["py_a", "py_b"], nc, "src/service.py", "src/utils.py"
+    )
     assert score_cross > score_same
 
 
 # --- JSON key node filtering tests ---
+
 
 def test_is_json_key_node_noise_label():
     G = nx.Graph()
@@ -481,13 +688,17 @@ def test_is_json_key_node_non_json_file():
 
 # --- npm dep-block key god-node filtering tests ---
 
-@pytest.mark.parametrize("dep_key", [
-    "dependencies",
-    "devDependencies",
-    "peerDependencies",
-    "optionalDependencies",
-    "bundledDependencies",
-])
+
+@pytest.mark.parametrize(
+    "dep_key",
+    [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+        "bundledDependencies",
+    ],
+)
 def test_god_nodes_excludes_npm_dep_block_keys(dep_key: str) -> None:
     """npm package.json dep-block keys must be filtered from god_nodes output.
 
@@ -553,8 +764,7 @@ def test_god_nodes_excludes_npm_dep_block_keys(dep_key: str) -> None:
         f"but it appeared in the result: {result}"
     )
     assert "real_node" in result_ids, (
-        f"god_nodes() should include real-domain node 'AuthService' "
-        f"but it was absent: {result}"
+        f"god_nodes() should include real-domain node 'AuthService' but it was absent: {result}"
     )
 
 
@@ -600,3 +810,140 @@ def test_god_nodes_filter_is_case_insensitive():
     labels = [r["label"] for r in result]
     for variant in ("Start", "START", "Name", "ID"):
         assert variant not in labels, f"`{variant}` should be filtered as JSON-key noise"
+
+
+# --- MultiDiGraph safety tests (PR 4B) ---
+
+
+def _make_multigraph_with_parallel_edges():
+    """Helper: build a MultiDiGraph with parallel edges for testing."""
+    G = nx.MultiDiGraph()
+    # Node A has 1 neighbor (B) but 5 parallel edges to it
+    G.add_node("a", label="Alpha", source_file="src/alpha.py", file_type="code")
+    G.add_node("b", label="Beta", source_file="src/beta.py", file_type="code")
+    for i in range(5):
+        G.add_edge(
+            "a",
+            "b",
+            key=f"edge_{i}",
+            relation="calls",
+            confidence="EXTRACTED",
+            source_file="src/alpha.py",
+            weight=1.0,
+        )
+    return G
+
+
+def test_god_nodes_multigraph_not_inflated():
+    """Node with 1 neighbor but 5 parallel edges must NOT be flagged as high-degree."""
+    G = _make_multigraph_with_parallel_edges()
+    # Add a genuine low-degree node so the graph isn't trivial
+    G.add_node("c", label="Gamma", source_file="src/gamma.py", file_type="code")
+    G.add_edge("b", "c", relation="calls", confidence="EXTRACTED", source_file="src/beta.py")
+
+    result = god_nodes(G, top_n=10)
+    for entry in result:
+        if entry["id"] == "a":
+            # Alpha has only 1 distinct neighbor (Beta), not 5
+            assert entry["degree"] == 1, (
+                f"god_nodes reported degree {entry['degree']} for node 'a' "
+                f"but it has only 1 distinct neighbor"
+            )
+            break
+
+
+def test_god_nodes_multigraph_real_hub_detected():
+    """Node genuinely connected to 20 different neighbors must be detected as god node."""
+    G = nx.MultiDiGraph()
+    G.add_node("hub", label="HubNode", source_file="src/hub.py", file_type="code")
+    for i in range(20):
+        nid = f"n{i}"
+        G.add_node(nid, label=f"Node{i}", source_file=f"src/n{i}.py", file_type="code")
+        G.add_edge(
+            "hub", nid, relation="calls", confidence="EXTRACTED",
+            source_file="src/hub.py", weight=1.0,
+        )
+
+    result = god_nodes(G, top_n=5)
+    result_ids = [r["id"] for r in result]
+    assert "hub" in result_ids, (
+        f"god_nodes should detect 'hub' with 20 distinct neighbors, got: {result}"
+    )
+    hub_entry = next(r for r in result if r["id"] == "hub")
+    assert hub_entry["degree"] == 20
+
+
+def test_edge_betweenness_multigraph_does_not_crash():
+    """surprising_connections on a MultiDiGraph with parallel edges must not crash."""
+    G = nx.MultiDiGraph()
+    # Two communities with intra-community edges + one bridge
+    for i in range(5):
+        G.add_node(
+            f"a{i}", label=f"A{i}", source_file="single.py",
+            file_type="code", source_location=f"L{i}",
+        )
+    for i in range(5):
+        G.add_node(
+            f"b{i}", label=f"B{i}", source_file="single.py",
+            file_type="code", source_location=f"L{i + 10}",
+        )
+    # Dense intra-community edges (some parallel)
+    for i in range(4):
+        G.add_edge(f"a{i}", f"a{i+1}", relation="calls", confidence="EXTRACTED",
+                   source_file="single.py", weight=1.0)
+        G.add_edge(f"a{i}", f"a{i+1}", relation="uses", confidence="EXTRACTED",
+                   source_file="single.py", weight=1.0)
+    for i in range(4):
+        G.add_edge(f"b{i}", f"b{i+1}", relation="calls", confidence="EXTRACTED",
+                   source_file="single.py", weight=1.0)
+    # Bridge edge
+    G.add_edge("a4", "b0", relation="references", confidence="INFERRED",
+               source_file="single.py", weight=0.5)
+
+    # Should not crash -- this is the core regression test
+    result = surprising_connections(G, communities=None)
+    assert isinstance(result, list)
+    # Every result should have 2-tuple source_files, not 3-tuple
+    for entry in result:
+        assert "source" in entry
+        assert "target" in entry
+
+
+def test_surprising_connections_multigraph_results_valid():
+    """Full integration: MultiDiGraph with communities and parallel edges."""
+    G = nx.MultiDiGraph()
+    # Community 1: nodes in file1.py
+    for i in range(5):
+        G.add_node(
+            f"c1_{i}", label=f"C1_{i}", source_file="repo/file1.py",
+            file_type="code", source_location=f"L{i}",
+        )
+    # Community 2: nodes in file2.py
+    for i in range(5):
+        G.add_node(
+            f"c2_{i}", label=f"C2_{i}", source_file="repo/file2.py",
+            file_type="code", source_location=f"L{i}",
+        )
+    # Intra-community edges with parallel edges
+    for i in range(4):
+        G.add_edge(f"c1_{i}", f"c1_{i+1}", relation="calls", confidence="EXTRACTED",
+                   source_file="repo/file1.py", weight=1.0)
+        G.add_edge(f"c1_{i}", f"c1_{i+1}", relation="uses", confidence="INFERRED",
+                   source_file="repo/file1.py", weight=0.5)
+    for i in range(4):
+        G.add_edge(f"c2_{i}", f"c2_{i+1}", relation="calls", confidence="EXTRACTED",
+                   source_file="repo/file2.py", weight=1.0)
+    # Cross-community bridge with parallel edges
+    G.add_edge("c1_4", "c2_0", relation="references", confidence="AMBIGUOUS",
+               source_file="repo/file1.py", weight=0.3)
+    G.add_edge("c1_4", "c2_0", relation="calls", confidence="INFERRED",
+               source_file="repo/file1.py", weight=0.5)
+
+    communities = cluster(G)
+    result = surprising_connections(G, communities)
+    assert isinstance(result, list)
+    # Should detect cross-community or cross-file edges without crashing
+    for entry in result:
+        assert "source" in entry
+        assert "target" in entry
+        assert "confidence" in entry

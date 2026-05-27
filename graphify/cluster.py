@@ -1,4 +1,5 @@
 """Community detection on NetworkX graphs. Uses Leiden (graspologic) if available, falls back to Louvain (networkx). Splits oversized communities. Returns cohesion scores."""
+
 from __future__ import annotations
 import contextlib
 import inspect
@@ -6,6 +7,8 @@ import io
 import json
 import sys
 import networkx as nx
+
+from graphify.projections import project_for_community
 
 
 def _suppress_output():
@@ -46,6 +49,7 @@ def _partition(G: nx.Graph, resolution: float = 1.0) -> dict[str, int]:
 
     try:
         from graspologic.partition import leiden
+
         lsig = inspect.signature(leiden).parameters
         kwargs: dict = {}
         if "random_seed" in lsig:
@@ -64,7 +68,7 @@ def _partition(G: nx.Graph, resolution: float = 1.0) -> dict[str, int]:
         finally:
             sys.stderr = old_stderr
         return result
-    except ImportError:
+    except (ImportError, SyntaxError, Warning):
         pass
 
     # Fallback: networkx louvain (available since networkx 2.7).
@@ -77,10 +81,10 @@ def _partition(G: nx.Graph, resolution: float = 1.0) -> dict[str, int]:
     return {node: cid for cid, nodes in enumerate(communities) for node in nodes}
 
 
-_MAX_COMMUNITY_FRACTION = 0.25   # communities larger than 25% of graph get split
-_MIN_SPLIT_SIZE = 10             # only split if community has at least this many nodes
-_COHESION_SPLIT_THRESHOLD = 0.05 # re-split communities with cohesion below this
-_COHESION_SPLIT_MIN_SIZE = 50    # only cohesion-split if community has at least this many nodes
+_MAX_COMMUNITY_FRACTION = 0.25  # communities larger than 25% of graph get split
+_MIN_SPLIT_SIZE = 10  # only split if community has at least this many nodes
+_COHESION_SPLIT_THRESHOLD = 0.05  # re-split communities with cohesion below this
+_COHESION_SPLIT_MIN_SIZE = 50  # only cohesion-split if community has at least this many nodes
 
 
 def cluster(
@@ -106,7 +110,11 @@ def cluster(
     """
     if G.number_of_nodes() == 0:
         return {}
-    if G.is_directed():
+    # Project multigraphs to simple undirected graph so parallel edges
+    # don't inflate Louvain/Leiden community detection.
+    if isinstance(G, (nx.MultiGraph, nx.MultiDiGraph)):
+        G = project_for_community(G)
+    elif G.is_directed():
         G = G.to_undirected()
     if G.number_of_edges() == 0:
         return {i: [n] for i, n in enumerate(sorted(G.nodes))}
@@ -171,7 +179,10 @@ def cluster(
     # that bridge otherwise-unrelated subsystems (e.g. CLAUDE.md connected to everything).
     second_pass: list[list[str]] = []
     for nodes in final_communities:
-        if len(nodes) >= _COHESION_SPLIT_MIN_SIZE and cohesion_score(G, nodes) < _COHESION_SPLIT_THRESHOLD:
+        if (
+            len(nodes) >= _COHESION_SPLIT_MIN_SIZE
+            and cohesion_score(G, nodes) < _COHESION_SPLIT_THRESHOLD
+        ):
             splits = _split_community(G, nodes)
             second_pass.extend(splits if len(splits) > 1 else [nodes])
         else:
@@ -207,6 +218,9 @@ def cohesion_score(G: nx.Graph, community_nodes: list[str]) -> float:
     if n <= 1:
         return 1.0
     subgraph = G.subgraph(community_nodes)
+    # Project multigraphs to simple graph so parallel edges don't inflate cohesion
+    if isinstance(subgraph, (nx.MultiGraph, nx.MultiDiGraph)):
+        subgraph = project_for_community(subgraph)
     actual = subgraph.number_of_edges()
     possible = n * (n - 1) / 2
     return actual / possible if possible > 0 else 0.0
