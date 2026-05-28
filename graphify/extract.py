@@ -73,13 +73,29 @@ def _make_id(*parts: str) -> str:
     return cleaned.strip("_").casefold()
 
 
+# Inner extensions that appear in compound filenames (e.g. Button.svelte.ts).
+# Stripping them here ensures is-mobile.svelte.ts and is-mobile.svelte share
+# the same base ID, while leaving symbol names like format_c or test_py untouched.
+_COMPOUND_INNER_EXTS = frozenset({".svelte", ".vue", ".astro"})
+
+
 def _file_stem(path: Path) -> str:
-    """Return a stem qualified with the parent directory name to avoid ID collisions
-    when multiple files share the same filename in different directories (#550)."""
+    """Return a normalised stem qualified with the parent directory name.
+
+    Strips compound inner extensions (e.g. .svelte from Button.svelte.ts) so
+    that the runes/TypeScript variant of a component produces the same base ID
+    as the component file itself.  Avoids ID collisions for same-named files in
+    different directories (#550).
+    """
+    stem = path.stem
+    # Strip compound inner extension: "is-mobile.svelte" → "is-mobile"
+    inner = Path(stem).suffix
+    if inner in _COMPOUND_INNER_EXTS:
+        stem = Path(stem).stem
     parent = path.parent.name
     if parent and parent not in (".", ""):
-        return f"{parent}.{path.stem}"
-    return path.stem
+        return f"{parent}.{stem}"
+    return stem
 
 
 _TSCONFIG_ALIAS_CACHE: dict[str, dict[str, str]] = {}
@@ -762,7 +778,7 @@ def _resolve_js_import_target(raw: str, str_path: str) -> "tuple[str, Path | Non
         return None
     resolved_path = _resolve_js_module_path(raw, Path(str_path).parent)
     if resolved_path is not None:
-        return _make_id(str(resolved_path)), resolved_path
+        return _make_id(_file_stem(resolved_path)), resolved_path
     module_name = raw.split("/")[-1]
     if not module_name:
         return None
@@ -1708,7 +1724,7 @@ def _extract_generic(path: Path, config: LanguageConfig) -> dict:
             add_node(nid, name, line)
         return nid
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     def walk(node, parent_class_nid: str | None = None) -> None:
@@ -2564,7 +2580,7 @@ def _extract_python_rationale(path: Path, result: dict) -> None:
     nodes = result["nodes"]
     edges = result["edges"]
     seen_ids = {n["id"] for n in nodes}
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
 
     def _get_docstring(body_node) -> tuple[str, int] | None:
         if not body_node:
@@ -2582,25 +2598,11 @@ def _extract_python_rationale(path: Path, result: dict) -> None:
 
     def _add_rationale(text: str, line: int, parent_nid: str) -> None:
         label = text[:80].replace("\r\n", " ").replace("\r", " ").replace("\n", " ").strip()
-        rid = _make_id(stem, "rationale", str(line))
-        if rid not in seen_ids:
-            seen_ids.add(rid)
-            nodes.append({
-                "id": rid,
-                "label": label,
-                "file_type": "rationale",
-                "source_file": str_path,
-                "source_location": f"L{line}",
-            })
-        edges.append({
-            "source": rid,
-            "target": parent_nid,
-            "relation": "rationale_for",
-            "confidence": "EXTRACTED",
-            "source_file": str_path,
-            "source_location": f"L{line}",
-            "weight": 1.0,
-        })
+        for n in nodes:
+            if n["id"] == parent_nid:
+                if "rationale" not in n:
+                    n["rationale"] = label
+                break
 
     # Module-level docstring — skip for auto-generated files (Alembic, Django
     # migrations, protobuf stubs, etc.) whose module docstrings are revision
@@ -2681,23 +2683,23 @@ def extract_svelte(path: Path) -> dict:
         import re as _re
         src = path.read_text(encoding="utf-8", errors="replace")
         existing_ids = {n["id"] for n in result.get("nodes", [])}
-        # Source file node ID must match the one _extract_generic creates:
-        # _make_id(str(path)) - single arg, no stem prefix. Otherwise the source
-        # endpoint is a phantom node and build_from_json drops the edge (#701).
-        file_node_id = _make_id(str(path))
+        # Source file node ID must match the one _extract_generic creates via
+        # _make_id(_file_stem(path)).  Using _file_stem here (not str(path))
+        # keeps the source endpoint consistent and avoids phantom nodes (#701).
+        file_node_id = _make_id(_file_stem(path))
         aliases = _load_tsconfig_aliases(path.parent)
         for m in _re.finditer(r"""import\(\s*['"]([^'"]+)['"]\s*\)""", src):
             raw = m.group(1)
             if not raw:
                 continue
             if raw.startswith("."):
-                # Relative import - resolve to full path so IDs match file node IDs.
+                # Relative import - resolve via _file_stem so IDs match file node IDs.
                 resolved = Path(os.path.normpath(path.parent / raw))
                 # Apply same TS/Svelte resolver fixups as static imports so dynamic
                 # imports of bare paths and .svelte.ts rune files land on real
                 # file nodes instead of phantom ids (#716).
                 resolved = _resolve_js_module_path(resolved)
-                node_id = _make_id(str(resolved))
+                node_id = _make_id(_file_stem(resolved))
                 stub_source_file = str(resolved)
             else:
                 # Check tsconfig.json path aliases (e.g. "$lib/" -> "src/lib/", "@/" -> "src/")
@@ -2711,7 +2713,7 @@ def extract_svelte(path: Path) -> dict:
                         break
                 if resolved_alias is not None:
                     resolved_alias = _resolve_js_module_path(resolved_alias)
-                    node_id = _make_id(str(resolved_alias))
+                    node_id = _make_id(_file_stem(resolved_alias))
                     stub_source_file = str(resolved_alias)
                 else:
                     # Bare/scoped import (node_modules) - use last segment;
@@ -2763,7 +2765,7 @@ def extract_svelte(path: Path) -> dict:
                         resolved = resolved.with_suffix(".ts")
                     elif resolved.suffix == ".jsx":
                         resolved = resolved.with_suffix(".tsx")
-                    node_id = _make_id(str(resolved))
+                    node_id = _make_id(_file_stem(resolved))
                     stub_source_file = str(resolved)
                 else:
                     resolved_alias = None
@@ -2773,7 +2775,7 @@ def extract_svelte(path: Path) -> dict:
                             resolved_alias = Path(os.path.normpath(Path(alias_base) / rest))
                             break
                     if resolved_alias is not None:
-                        node_id = _make_id(str(resolved_alias))
+                        node_id = _make_id(_file_stem(resolved_alias))
                         stub_source_file = str(resolved_alias)
                     else:
                         module_name = raw.split("/")[-1]
@@ -2822,7 +2824,7 @@ def extract_astro(path: Path) -> dict:
         import re as _re
         src = path.read_text(encoding="utf-8", errors="replace")
         existing_ids = {n["id"] for n in result.get("nodes", [])}
-        file_node_id = _make_id(str(path))
+        file_node_id = _make_id(_file_stem(path))
         aliases = _load_tsconfig_aliases(path.parent)
         # Dynamic imports anywhere in the file: `import('./X.astro')` is legal in
         # frontmatter setup code and inside expression slots.
@@ -2833,7 +2835,7 @@ def extract_astro(path: Path) -> dict:
             if raw.startswith("."):
                 resolved = Path(os.path.normpath(path.parent / raw))
                 resolved = _resolve_js_module_path(resolved)
-                node_id = _make_id(str(resolved))
+                node_id = _make_id(_file_stem(resolved))
                 stub_source_file = str(resolved)
             else:
                 resolved_alias = None
@@ -2844,7 +2846,7 @@ def extract_astro(path: Path) -> dict:
                         break
                 if resolved_alias is not None:
                     resolved_alias = _resolve_js_module_path(resolved_alias)
-                    node_id = _make_id(str(resolved_alias))
+                    node_id = _make_id(_file_stem(resolved_alias))
                     stub_source_file = str(resolved_alias)
                 else:
                     module_name = raw.split("/")[-1]
@@ -2899,7 +2901,7 @@ def extract_astro(path: Path) -> dict:
                         resolved = resolved.with_suffix(".ts")
                     elif resolved.suffix == ".jsx":
                         resolved = resolved.with_suffix(".tsx")
-                    node_id = _make_id(str(resolved))
+                    node_id = _make_id(_file_stem(resolved))
                     stub_source_file = str(resolved)
                 else:
                     resolved_alias = None
@@ -2909,7 +2911,7 @@ def extract_astro(path: Path) -> dict:
                             resolved_alias = Path(os.path.normpath(Path(alias_base) / rest))
                             break
                     if resolved_alias is not None:
-                        node_id = _make_id(str(resolved_alias))
+                        node_id = _make_id(_file_stem(resolved_alias))
                         stub_source_file = str(resolved_alias)
                     else:
                         module_name = raw.split("/")[-1]
@@ -3009,7 +3011,7 @@ def _extract_spock_fallback(path: Path, ts_result: dict) -> dict:
     plain_method_re = _re.compile(r"""^\s*def\s+(\w+)\s*\(""")
 
     current_class_nid: str | None = None
-    file_nid = _make_id(str_path)
+    file_nid = _make_id(_file_stem(path))
 
     # Ensure the file node exists (tree-sitter pass may have emitted it)
     if file_nid not in seen_ids:
@@ -3104,7 +3106,7 @@ def extract_blade(path: Path) -> dict:
     except OSError:
         return {"error": f"cannot read {path}"}
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     nodes = [{"id": file_nid, "label": path.name, "file_type": "code",
               "source_file": str(path), "source_location": None}]
     edges = []
@@ -3152,7 +3154,7 @@ def extract_dart(path: Path) -> dict:
 
     # Use stem (not str(path)) for child IDs to keep them machine-independent.
     stem = _file_stem(path)
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     nodes = [{"id": file_nid, "label": path.name, "file_type": "code",
               "source_file": str(path), "source_location": None}]
     edges = []
@@ -3234,7 +3236,7 @@ def extract_verilog(path: Path) -> dict:
                       "confidence": confidence, "confidence_score": score,
                       "source_file": str_path, "source_location": f"L{line}", "weight": 1.0})
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     def walk(node, module_nid: str | None = None) -> None:
@@ -3321,7 +3323,7 @@ def extract_sql(path: Path) -> dict:
 
     stem = _file_stem(path)
     str_path = str(path)
-    file_nid = _make_id(str_path)
+    file_nid = _make_id(_file_stem(path))
     nodes: list[dict] = [{"id": file_nid, "label": path.name, "file_type": "code",
                            "source_file": str_path, "source_location": None}]
     edges: list[dict] = []
@@ -3629,7 +3631,7 @@ def extract_julia(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     def _func_name_from_signature(sig_node) -> str | None:
@@ -3881,7 +3883,7 @@ def extract_fortran(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     def _fortran_name(stmt_node) -> str | None:
@@ -4053,7 +4055,7 @@ def extract_go(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     def walk(node) -> None:
@@ -4281,7 +4283,7 @@ def extract_rust(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     def walk(node, parent_impl_nid: str | None = None) -> None:
@@ -4460,7 +4462,7 @@ def extract_zig(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     def _extract_import(node) -> None:
@@ -4630,7 +4632,7 @@ def extract_powershell(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     _PS_SKIP = frozenset({
@@ -4983,7 +4985,7 @@ def _apply_symbol_resolution_facts(
         return
 
     path_by_resolved = {path.resolve(): path for path in paths}
-    source_file_id = {path.resolve(): _make_id(str(path)) for path in paths}
+    source_file_id = {path.resolve(): _make_id(_file_stem(path)) for path in paths}
     symbol_nodes: dict[tuple[Path, str], str] = {}
     for node in nodes:
         source_path = _js_source_path(str(node.get("source_file", "")), root)
@@ -6082,7 +6084,7 @@ def _resolve_cross_file_java_imports(
     new_edges: list[dict] = []
     seen_pairs: set[tuple[str, str]] = set()
     for path in paths:
-        file_nid = _make_id(str(path))
+        file_nid = _make_id(_file_stem(path))
         try:
             source = path.read_bytes()
             tree = parser.parse(source)
@@ -6169,7 +6171,7 @@ def extract_objc(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     def _read(node) -> str:
@@ -6371,7 +6373,7 @@ def extract_elixir(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     _IMPORT_KEYWORDS = frozenset({"alias", "import", "require", "use"})
@@ -6563,7 +6565,7 @@ def extract_markdown(path: Path) -> dict:
                       "confidence": confidence, "source_file": str_path,
                       "source_location": f"L{line}", "weight": weight})
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     # Track heading stack for nesting: [(level, nid), ...]
@@ -6901,7 +6903,7 @@ def _extract_pascal_regex(path: Path) -> dict:
     def _lineno(text: str, offset: int) -> int:
         return text.count("\n", 0, offset) + 1
 
-    file_nid = _make_id(str_path)
+    file_nid = _make_id(_file_stem(path))
     _add_node(file_nid, path.name, 1)
 
     stripped = _pascal_strip_comments(raw)
@@ -7076,7 +7078,7 @@ def extract_pascal(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
     module_nid = file_nid
 
@@ -7299,7 +7301,7 @@ def extract_lazarus_form(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     obj_re = re.compile(r"^\s*object\s+\w+\s*:\s*(\w+)", re.IGNORECASE)
@@ -7399,7 +7401,7 @@ def extract_delphi_form(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     obj_re   = re.compile(r"^\s*object\s+\w+\s*:\s*(\w+)", re.IGNORECASE)
@@ -7511,7 +7513,7 @@ def extract_lazarus_package(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name)
 
     name_elem = xml_root.find(".//Package/Name")
@@ -7610,7 +7612,7 @@ def extract_bash(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     # file_nid is fully path-derived and never produced by _make_id(stem, func_name),
     # so appending "__entry" guarantees a distinct ID from any function node.
     entry_nid = file_nid + "__entry"
@@ -7796,7 +7798,7 @@ def extract_sln(path: Path) -> dict:
     except OSError:
         return {"nodes": [], "edges": [], "error": f"cannot read {path}"}
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     str_path = str(path)
     nodes: list[dict] = [{"id": file_nid, "label": path.name, "file_type": "code",
                           "source_file": str_path, "source_location": None}]
@@ -7883,7 +7885,7 @@ def extract_csproj(path: Path) -> dict:
     except ET.ParseError as e:
         return {"nodes": [], "edges": [], "error": f"XML parse error: {e}"}
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     str_path = str(path)
     nodes: list[dict] = [{"id": file_nid, "label": path.name, "file_type": "code",
                           "source_file": str_path, "source_location": None}]
@@ -7984,7 +7986,7 @@ def extract_razor(path: Path) -> dict:
     except OSError:
         return {"nodes": [], "edges": [], "error": f"cannot read {path}"}
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     str_path = str(path)
     nodes: list[dict] = [{"id": file_nid, "label": path.name, "file_type": "code",
                           "source_file": str_path, "source_location": None}]
@@ -8143,7 +8145,7 @@ def extract_json(path: Path) -> dict:
             edge["context"] = context
         edges.append(edge)
 
-    file_nid = _make_id(str(path))
+    file_nid = _make_id(_file_stem(path))
     add_node(file_nid, path.name, 1)
 
     def _key_text(pair_node) -> str | None:
@@ -9086,12 +9088,14 @@ def extract(
     _augment_symbol_resolution_edges(paths, all_nodes, all_edges, root)
 
     # Remap file node IDs from absolute-path-derived to project-relative so
-    # graph.json edge endpoints are stable across machines (#502)
+    # graph.json edge endpoints are stable across machines (#502).
+    # Both sides go through _file_stem so compound-extension nodes (e.g.
+    # .svelte.ts) map to the same normalised ID as their component counterpart.
     id_remap: dict[str, str] = {}
     for path in paths:
-        old_id = _make_id(str(path))
+        old_id = _make_id(_file_stem(path))
         try:
-            new_id = _make_id(str(path.relative_to(root)))
+            new_id = _make_id(_file_stem(path.relative_to(root)))
         except ValueError:
             continue
         if old_id != new_id:
