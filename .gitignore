@@ -21,7 +21,7 @@ skills/
 docs/superpowers/
 .vscode/
 openspec/
-uv.lock
+result
 # Local benchmark scripts — never commit
 scripts/run_k2_*.py
 scripts/llm.py
